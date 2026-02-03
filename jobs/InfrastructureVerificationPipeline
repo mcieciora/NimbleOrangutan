@@ -1,0 +1,22 @@
+pipelineJob("InfrastructureVerificationPipeline_INPUT.PROJECT_NAME") {
+    parameters {
+        stringParam("SCRIPT_BRANCH", "develop", "Pipeline script branch.")
+    }
+    definition {
+        cpsScm {
+            scm {
+                git {
+                    remote {
+                        url("INPUT.PROJECT_URL")
+                    }
+                    branch('*/${SCRIPT_BRANCH}')
+                }
+            }
+            scriptPath("tools/jenkins/InfrastructureVerificationJenkinsfile")
+            lightweight()
+        }
+    }
+    logRotator {
+        daysToKeep(7)
+    }
+}

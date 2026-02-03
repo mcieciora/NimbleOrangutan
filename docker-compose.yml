@@ -1,0 +1,5 @@
+services:
+  api:
+    container_name: api
+    build: .
+    image: api

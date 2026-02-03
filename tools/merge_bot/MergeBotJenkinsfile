@@ -1,0 +1,83 @@
+pipeline {
+    agent {
+        label "executor"
+    }
+    parameters {
+        booleanParam(name: "DRY_RUN", defaultValue: false, description: "Set to true to for pipeline stability verification. No other actions will be taken.")
+    }
+    triggers {
+        cron("H/15 * * * *")
+    }
+    options {
+        skipDefaultCheckout()
+    }
+    stages {
+        stage ("Get credentials") {
+            steps {
+                script {
+                    withCredentials([file(credentialsId: "no_credentials", variable: "no_credentials_file")]) {
+                        sh "cp $no_credentials_file .credentials"
+                    }
+                }
+            }
+        }
+        stage ("Pull merge bot image") {
+            steps {
+                script {
+                    withEnv(getConfig(".credentials")) {
+                        sh "docker pull ${DOCKERHUB_REPO}:merge_bot"
+                        sh "docker tag ${DOCKERHUB_REPO}:merge_bot merge_bot"
+                    }
+                }
+            }
+        }
+        stage("Merge branch") {
+            when {
+                expression {
+                    return DRY_RUN.toBoolean() == false
+                }
+            }
+            steps {
+                script {
+                    sh "curl -OL https://raw.githubusercontent.com/mcieciora/NimbleOrangutan/refs/heads/${SCRIPT_BRANCH}/.tools_config"
+                    withEnv(getConfig(".credentials")) {
+                        Integer merge_bot_status = sh(script: "docker run --rm --env-file .tools_config --env-file .credentials merge_bot --merge", returnStatus: true)
+                        echo "merge_bot_status value is ${merge_bot_status}"
+                        if (merge_bot_status == 1) {
+                            error("Script failed.")
+                        }
+                        else if (merge_bot_status == 100) {
+                            currentBuild.description = "No active pull requests."
+                            unstable("No active pull requests.")
+                        }
+                        else if (merge_bot_status == 110) {
+                            currentBuild.description = "Merged with problems."
+                            unstable("Merged with problems.")
+                        }
+                        else if (merge_bot_status == 120) {
+                            currentBuild.description = "None of active pull requests are ready to merge."
+                            unstable("None of active pull requests are ready to merge.")
+                        }
+                        else {
+                            currentBuild.description = ""
+                        }
+                    }
+                }
+            }
+        }
+    }
+    post {
+        always {
+            script {
+                withEnv(getConfig(".credentials")) {
+                    sh "docker rmi ${DOCKERHUB_REPO}:merge_bot"
+                    cleanWs()
+                }
+            }
+        }
+    }
+}
+
+def getConfig(fileName) {
+    return readFile(fileName).split("\n") as List
+}
