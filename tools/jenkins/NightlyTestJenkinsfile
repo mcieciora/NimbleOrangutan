@@ -1,0 +1,101 @@
+pipeline {
+    agent {
+        label "master"
+    }
+    parameters {
+        booleanParam(name: "DRY_RUN", defaultValue: false, description: "Set to true to for pipeline stability verification. No other actions will be taken.")
+    }
+    triggers {
+        cron("H 21 * * *")
+    }
+    options {
+        skipDefaultCheckout()
+    }
+    stages {
+        stage ("Get tools config") {
+            steps {
+                script {
+                    sh "curl -OL https://raw.githubusercontent.com/mcieciora/NimbleOrangutan/refs/heads/${SCRIPT_BRANCH}/.tools_config"
+                }
+            }
+        }
+        stage ("Python verification") {
+            when {
+                expression {
+                    return DRY_RUN.toBoolean() == false
+                }
+            }
+            steps {
+                script {
+                    def build = build job: "PythonDependenciesVerification_NimbleOrangutan",
+                    propagate: false
+                    if (build.result != "SUCCESS") {
+                        unstable("Stage reported as unstable")
+                    }
+                }
+            }
+        }
+        stage ("Scan docker images") {
+            when {
+                expression {
+                    return DRY_RUN.toBoolean() == false
+                }
+            }
+            steps {
+                script {
+                    def build = build job: "ScanDockerImages_NimbleOrangutan",
+                    propagate: false
+                        if (build.result != "SUCCESS") {
+                            unstable("Stage reported as unstable")
+                        }
+                    }
+            }
+        }
+        stage ("Trigger nightly builds") {
+            when {
+                expression {
+                    return DRY_RUN.toBoolean() == false
+                }
+            }
+            parallel {
+                stage ("develop") {
+                    steps {
+                        script {
+                            withEnv(getToolsConfig()) {
+                                def build = build job: "ParametrizedTestPipeline_NimbleOrangutan",
+                                parameters: [
+                                    string(name: "FLAG", value: "${DEFAULT_NIGHTLY_FLAG}"),
+                                    string(name: "BRANCH", value: "develop"),
+                                    booleanParam(name: "IS_NIGHTLY", value: true)
+                                ]
+                            }
+                        }
+                    }
+                }
+                stage ("master") {
+                    steps {
+                        script {
+                            withEnv(getToolsConfig()) {
+                                def build = build job: "ParametrizedTestPipeline_NimbleOrangutan",
+                                parameters: [
+                                    string(name: "FLAG", value: "${DEFAULT_NIGHTLY_FLAG}"),
+                                    string(name: "BRANCH", value: "master"),
+                                    booleanParam(name: "IS_NIGHTLY", value: true)
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    post {
+        always {
+            cleanWs()
+        }
+    }
+}
+
+def getToolsConfig() {
+    return readFile(".tools_config").split("\n") as List
+}
